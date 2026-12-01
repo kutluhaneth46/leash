@@ -1,0 +1,9 @@
+{
+  "number": "HC-1042",
+  "vendor": "Hosting Co",
+  "payee": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+  "amount": "12.50",
+  "currency": "tUSD8",
+  "dueDate": "2026-12-15",
+  "memo": "December VPS"
+}

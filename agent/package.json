@@ -1,0 +1,24 @@
+{
+  "name": "leash-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Invoice paying agent that can only spend inside its on chain Leash mandate",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "abi": "node scripts/export-abi.ts",
+    "agent": "node src/cli.ts",
+    "owner": "node src/owner.ts",
+    "test": "node --test test/*.test.ts",
+    "e2e": "node --test test/e2e/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
