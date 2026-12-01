@@ -240,7 +240,7 @@ function CreateMandate() {
   }
 
   return (
-    <div className="card hot" style={{ position: "sticky", top: 90 }}>
+    <div className="card hot sticky-form">
       <h2 className="display" style={{ margin: "0 0 4px", fontSize: 24 }}>
         New mandate
       </h2>

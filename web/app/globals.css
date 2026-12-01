@@ -242,3 +242,6 @@ input.i:focus, textarea.i:focus, select.i:focus { outline: none; border-color: v
 @keyframes sh { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .copy { cursor: pointer; border: 0; background: none; color: var(--lilac); font: inherit; padding: 0; }
 .big-check { font-size: 22px; font-weight: 900; }
+
+/* The new mandate form follows the list on wide screens but never grows past the window, so its button stays reachable. */
+@media (min-width: 901px) { .sticky-form { position: sticky; top: 90px; max-height: calc(100vh - 110px); overflow-y: auto; } }
