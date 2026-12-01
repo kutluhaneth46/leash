@@ -89,7 +89,7 @@ flowchart LR
     A[Invoice agent<br/>CLI or browser console]
   end
   R[Gas only relayer<br/>/api/relay]
-  subgraph Aevum testnet 44005
+  subgraph chain ["Aevum testnet 44005"]
     L[(Leash v2<br/>vault + mandates)]
     T[(tUSD8)]
     P[ML-DSA-65 verifier<br/>precompile when live]

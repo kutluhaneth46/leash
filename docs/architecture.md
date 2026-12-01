@@ -16,7 +16,7 @@ flowchart TB
     REL[/api/relay/]
     H[/api/health/]
   end
-  subgraph Aevum testnet
+  subgraph chain ["Aevum testnet"]
     L[(Leash v2)]
     T[(tUSD8)]
   end
