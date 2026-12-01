@@ -33,7 +33,8 @@ export const LINKS = {
 
 export const publicClient = createPublicClient({
   chain: aevum,
-  transport: http(aevum.rpcUrls.default.http[0], { retryCount: 2, timeout: 15_000 }),
+  // Reads made in the same tick travel as one JSON-RPC batch, so a page with many mandates is one request.
+  transport: http(aevum.rpcUrls.default.http[0], { retryCount: 2, timeout: 15_000, batch: { batchSize: 60, wait: 20 } }),
   batch: { multicall: false },
 });
 
