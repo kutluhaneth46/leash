@@ -26,3 +26,19 @@ jobs:
         run: make agent-test
       - name: agent end to end on anvil and on an Aevum fork
         run: cd agent && ANVIL_BIN=anvil npm run e2e
+      - name: dashboard uses the same ABI as the contract build
+        run: cmp agent/src/leash-abi.ts web/lib/leash-abi.ts
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build

@@ -1,0 +1,31 @@
+{
+  "name": "leash-web",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Leash dashboard: owner controls, live activity, agent console and post quantum invoice tools",
+  "license": "MIT",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "abi": "node scripts/sync-abi.mjs"
+  },
+  "dependencies": {
+    "@noble/post-quantum": "0.7.1",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "^0.0.1",
+    "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
