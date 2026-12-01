@@ -114,9 +114,37 @@ Line coverage of `Leash.sol` is above 98%.
 
 ## Deployment
 
-Not deployed yet. The contract address, the deploy commit and transaction links will be listed here.
-The explorer's source verifier is not working yet, so the source for a deployment is this repository at the
-listed commit.
+Leash is live on QDay Aevum testnet.
+
+| | |
+|---|---|
+| Leash | [`0xECb67491f71c791f44CC7240596D94DfF875EaEe`](https://explorer-test.qday.info/address/0xECb67491f71c791f44CC7240596D94DfF875EaEe) |
+| Token | tUSD8 [`0x456569838f1d43009A91ebA4263147Afd7233483`](https://explorer-test.qday.info/address/0x456569838f1d43009A91ebA4263147Afd7233483) |
+| Deployed source | commit [`fea5c16`](https://github.com/kutluhaneth46/leash/tree/fea5c1618fc7585e75a33b342c623ae946f82f0f) |
+| Deploy transaction | [`0x7a939051…`](https://explorer-test.qday.info/tx/0x7a939051f26d9a36e86f6d82b3a08bc862599175d54be106509ed5fa5a747533), block 4604397 |
+
+The explorer's source verifier is not working yet, so the source for this deployment is this repository at the
+commit above. The broadcast record is in `contracts/broadcast/Deploy.s.sol/44005/`.
+
+### Live run on testnet, 1 December 2026
+
+I ran the whole flow on Aevum with small amounts. The agent ran in gasless mode: its key only signed
+`PayIntent`s and holds no tQDAY at all, while my owner wallet relayed them.
+
+| Step | What happened | Transaction |
+|---|---|---|
+| Deposit | Approved and deposited 1 tUSD8 into my vault | [`0x20b44b51…`](https://explorer-test.qday.info/tx/0x20b44b51648490d756c5d04981c24ef9d6af256eca70447718d25db70b05c4ba), [`0x851beba6…`](https://explorer-test.qday.info/tx/0x851beba63c6e73073ca339ab7260610dfcf0a5626a4d7665b790993250dbf470) |
+| Mandate #1 | Agent `0xFd32…Cc20`, cap 0.5, daily budget 1, approval above 0.2, two payees, 30 days | [`0x1bc61b25…`](https://explorer-test.qday.info/tx/0x1bc61b2537d9e18563c3b140a4378972e0a5bf2f95b38357b52546d1951ab6a4) |
+| LIVE-1, paid | 0.10 tUSD8 to Hosting Co, under the threshold, paid at once | [`0x7b1bd1c7…`](https://explorer-test.qday.info/tx/0x7b1bd1c7cb530b72a88e82d1f2916d623538a3d706eb23ac6c9046259c169cef) |
+| LIVE-2, queued | 0.30 tUSD8 to Design Studio, above the threshold, parked as pending #1 | [`0x975e7c96…`](https://explorer-test.qday.info/tx/0x975e7c96d7859cf9d1716a036103cb78d99d991369d9f0806ced057f730c94e6) |
+| LIVE-3, refused | 0.05 tUSD8 to an address not on the allowlist, recorded as `PaymentBlocked` with `PayeeNotAllowed` | [`0x04a15c26…`](https://explorer-test.qday.info/tx/0x04a15c262ce8df1aa6a0256e724ac22680c876eb885646c4a4472e3a89c4c709) |
+| Approve | I approved pending #1, the policy was checked again and 0.30 tUSD8 was paid | [`0x4db77cd9…`](https://explorer-test.qday.info/tx/0x4db77cd9f6b398281321cfd6b536707a8043812eac50156201b0d1f6c0fded88) |
+| Revoke | I revoked mandate #1; on its next pass the agent stood down | [`0x6b1805c0…`](https://explorer-test.qday.info/tx/0x6b1805c0b74282f41d0b9c52764f9db0b0454d5edb32cca326c4e276e19f5a08) |
+
+After the run the payees hold 0.10 and 0.30 tUSD8, the address that was not allowed holds nothing, and 0.60
+tUSD8 stays in my vault, matching the contract's token balance.
+
+To deploy another copy:
 
 ```bash
 cd contracts
