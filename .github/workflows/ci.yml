@@ -1,0 +1,28 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: cd agent && npm ci
+      - name: build and Shanghai opcode check
+        run: make build
+      - name: contract tests
+        run: cd contracts && forge test --profile ci
+      - name: fork test against real tUSD8
+        run: make test-fork
+      - name: agent unit tests
+        run: make agent-test
+      - name: agent end to end on anvil and on an Aevum fork
+        run: cd agent && ANVIL_BIN=anvil npm run e2e
