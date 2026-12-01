@@ -57,6 +57,21 @@ const ERRORS: Record<string, string> = {
   InvalidInvoice: "The invoice id is missing.",
 };
 
+const FIX: Partial<Record<Reason, string>> = {
+  InsufficientVault: "Deposit more on the Vault page, then approve again.",
+  OverDailyBudget: "Approve it tomorrow, or raise the daily budget.",
+  Revoked: "Reject it to close the request.",
+  Expired: "Reject it to close the request.",
+  PayeeNotAllowed: "Add the payee back to the mandate, or reject it.",
+};
+
+/** Why an approval was refused, and what to do about it. */
+function policyFailed(code: number): string {
+  const r = REASONS[code];
+  if (!r || r === "None") return ERRORS.PolicyFailed;
+  return `Can't approve yet: ${REASON_TEXT[r].toLowerCase()}. ${FIX[r] ?? ""}`.trim();
+}
+
 /** Turns a wallet or contract error into one short sentence a person can act on. */
 export function plainError(e: unknown): string {
   const err = e as { shortMessage?: string; message?: string; details?: string; cause?: unknown; code?: number; data?: { errorName?: string } };
@@ -64,7 +79,9 @@ export function plainError(e: unknown): string {
   if (err?.code === 4001 || /rejected|denied|cancel/i.test(text)) return "You cancelled the request in your wallet.";
   let c: unknown = e;
   for (let i = 0; i < 6 && c; i++) {
-    const name = (c as { data?: { errorName?: string } }).data?.errorName;
+    const data = (c as { data?: { errorName?: string; args?: readonly unknown[] } }).data;
+    const name = data?.errorName;
+    if (name === "PolicyFailed" && data?.args?.length) return policyFailed(Number(data.args[0]));
     if (name && ERRORS[name]) return ERRORS[name];
     c = (c as { cause?: unknown }).cause;
   }
