@@ -1,6 +1,6 @@
 // Every Leash event, decoded. Reads the Blockscout index for the full history and the RPC node for the
 // newest blocks, so a payment shows up seconds after it lands even when the indexer lags.
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import type { Hex } from "viem";
 import { decodeLeashLog, fromViemLog, type Activity, type FeedItem } from "@/lib/events";
 import { EXPLORER_API, LEASH, LEASH_DEPLOY_BLOCK, LEASH_V1, LEASH_V1_DEPLOY_BLOCK, publicClient } from "@/lib/config";
@@ -41,14 +41,18 @@ async function fromExplorer(address: string, from: bigint, version: 1 | 2): Prom
   return out;
 }
 
-async function fromRpc(address: `0x${string}`, from: bigint, head: bigint, version: 1 | 2): Promise<FeedItem[]> {
+async function fromRpc(address: `0x${string}`, from: bigint, head: bigint, version: 1 | 2, known: Promise<Set<string>>): Promise<FeedItem[]> {
   const start = head - 900n > from ? head - 900n : from;
-  const logs = await publicClient.getLogs({ address, fromBlock: start, toBlock: head });
-  const blocks = [...new Set(logs.map((l) => l.blockNumber!))].slice(-40);
+  const [logs, headBlock] = await Promise.all([
+    publicClient.getLogs({ address, fromBlock: start, toBlock: head }),
+    publicClient.getBlock({ blockNumber: head }),
+  ]);
+  // Exact times only for the newest blocks the explorer has not indexed yet; the rest are estimated from 4 s blocks.
+  const indexed = await known.catch(() => new Set<string>());
+  const fresh = [...new Set(logs.filter((l) => !indexed.has(`${l.transactionHash}:${l.logIndex}`)).map((l) => l.blockNumber!))].slice(-8);
   const times = new Map<bigint, number>();
-  const headBlock = await publicClient.getBlock({ blockNumber: head });
   await Promise.all(
-    blocks.map(async (b) => {
+    fresh.map(async (b) => {
       try {
         times.set(b, Number((await publicClient.getBlock({ blockNumber: b })).timestamp));
       } catch {
@@ -75,7 +79,9 @@ async function load(includeV1: boolean): Promise<Activity> {
 
   await Promise.all(
     targets.map(async ([address, from, v]) => {
-      const [ex, rpc] = await Promise.allSettled([fromExplorer(address, from, v), fromRpc(address, from, head, v)]);
+      const exP = fromExplorer(address, from, v);
+      const ids = exP.then((xs) => new Set(xs.map((x) => x.id)));
+      const [ex, rpc] = await Promise.allSettled([exP, fromRpc(address, from, head, v, ids)]);
       if (ex.status === "fulfilled") {
         add(ex.value);
         sources.push("explorer");
@@ -92,17 +98,37 @@ async function load(includeV1: boolean): Promise<Activity> {
   return { items, head: Number(head), source: [...new Set(sources)].join("+"), updatedAt: Date.now() };
 }
 
+const inflight = new Map<string, Promise<Activity>>();
+function refresh(key: string, includeV1: boolean): Promise<Activity> {
+  let p = inflight.get(key);
+  if (!p) {
+    p = load(includeV1)
+      .then((value) => {
+        cache.set(key, { at: Date.now(), value });
+        return value;
+      })
+      .finally(() => inflight.delete(key));
+    inflight.set(key, p);
+  }
+  return p;
+}
+
 export async function GET(req: Request) {
   const includeV1 = new URL(req.url).searchParams.get("v1") === "1";
   const key = includeV1 ? "all" : "v2";
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < 3000) return NextResponse.json(hit.value);
+  const age = hit ? Date.now() - hit.at : Infinity;
+  const headers = { "Cache-Control": "no-store" };
+  if (hit && age < 3000) return NextResponse.json(hit.value, { headers });
+  // Serve a copy up to a minute old right away and refresh it after the response.
+  if (hit && age < 60_000) {
+    after(() => refresh(key, includeV1).catch(() => {}));
+    return NextResponse.json(hit.value, { headers });
+  }
   try {
-    const value = await load(includeV1);
-    cache.set(key, { at: Date.now(), value });
-    return NextResponse.json(value, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(await refresh(key, includeV1), { headers });
   } catch (e) {
-    if (hit) return NextResponse.json({ ...hit.value, stale: true });
+    if (hit) return NextResponse.json({ ...hit.value, stale: true }, { headers });
     return NextResponse.json({ error: (e as Error).message }, { status: 503 });
   }
 }

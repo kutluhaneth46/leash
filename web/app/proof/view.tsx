@@ -99,6 +99,16 @@ export function ProofView() {
             {busy ? "Checking…" : "Verify"}
           </button>
         </div>
+        {!data && (
+          <div className="dim" style={{ marginTop: 12, fontSize: 13.5 }}>
+            Loading recent proofs from Aevum…
+          </div>
+        )}
+        {data && recent.length === 0 && (
+          <div className="dim" style={{ marginTop: 12, fontSize: 13.5 }}>
+            No post quantum payments yet. Sign one on the Vendor page.
+          </div>
+        )}
         {recent.length > 0 && (
           <div className="row" style={{ marginTop: 12, gap: 8 }}>
             <span className="dim" style={{ fontSize: 13.5 }}>
