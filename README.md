@@ -17,7 +17,7 @@ signed invoice is anchored onchain next to the payment.
 | Contract | Leash v2 [`0x368F6FC3c8f918EBA24e600267781E77399f5348`](https://explorer-test.qday.info/address/0x368F6FC3c8f918EBA24e600267781E77399f5348), source verified on Blockscout |
 | Network | QDay Aevum testnet, chain id `44005`, tUSD8 |
 | Tracks | Invoice Payments, Native AI Assistants |
-| Demo video | see the BUIDL page |
+| Demo video | **https://youtu.be/Tia4y-_3VKo** (2:39, English voice and subtitles) |
 
 
 ## Contents
