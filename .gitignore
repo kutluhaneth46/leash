@@ -1,0 +1,11 @@
+contracts/out/
+contracts/cache/
+contracts/broadcast/*/31337/
+contracts/broadcast/*/440050/
+node_modules/
+.leash-state/
+*.key
+.env
+.env.*
+!.env.example
+lcov.info
