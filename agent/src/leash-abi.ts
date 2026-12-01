@@ -7,6 +7,11 @@ export const leashAbi = [
         "name": "token_",
         "type": "address",
         "internalType": "contract ITUSD8"
+      },
+      {
+        "name": "pqVerifier_",
+        "type": "address",
+        "internalType": "address"
       }
     ],
     "stateMutability": "nonpayable"
@@ -52,6 +57,32 @@ export const leashAbi = [
   },
   {
     "type": "function",
+    "name": "MLDSA65_PUBLIC_KEY_LENGTH",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MLDSA65_SIGNATURE_LENGTH",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "PAY_INTENT_TYPEHASH",
     "inputs": [],
     "outputs": [
@@ -78,6 +109,19 @@ export const leashAbi = [
   },
   {
     "type": "function",
+    "name": "PQ_INVOICE_TAG",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "approvePending",
     "inputs": [
       {
@@ -94,39 +138,51 @@ export const leashAbi = [
     "name": "createMandate",
     "inputs": [
       {
-        "name": "agent",
-        "type": "address",
-        "internalType": "address"
-      },
-      {
-        "name": "perTxCap",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "dailyBudget",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "approvalThreshold",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "expiry",
-        "type": "uint64",
-        "internalType": "uint64"
+        "name": "t",
+        "type": "tuple",
+        "internalType": "struct Leash.Terms",
+        "components": [
+          {
+            "name": "agent",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "perTxCap",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "dailyBudget",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "approvalThreshold",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "expiry",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "requirePqInvoice",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "label",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          }
+        ]
       },
       {
         "name": "payees",
         "type": "address[]",
         "internalType": "address[]"
-      },
-      {
-        "name": "label",
-        "type": "bytes32",
-        "internalType": "bytes32"
       }
     ],
     "outputs": [
@@ -292,6 +348,11 @@ export const leashAbi = [
             "internalType": "bool"
           },
           {
+            "name": "requirePqInvoice",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
             "name": "agent",
             "type": "address",
             "internalType": "address"
@@ -412,6 +473,11 @@ export const leashAbi = [
             "internalType": "bytes32"
           },
           {
+            "name": "pqSigHash",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
             "name": "nonce",
             "type": "uint256",
             "internalType": "uint256"
@@ -453,6 +519,40 @@ export const leashAbi = [
         "name": "",
         "type": "bool",
         "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "invoiceDigest",
+    "inputs": [
+      {
+        "name": "billTo",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "payee",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "invoiceId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "stateMutability": "view"
@@ -573,6 +673,62 @@ export const leashAbi = [
   },
   {
     "type": "function",
+    "name": "payAttested",
+    "inputs": [
+      {
+        "name": "mandateId",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "payee",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "invoiceId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "proof",
+        "type": "tuple",
+        "internalType": "struct Leash.PqProof",
+        "components": [
+          {
+            "name": "publicKey",
+            "type": "bytes",
+            "internalType": "bytes"
+          },
+          {
+            "name": "signature",
+            "type": "bytes",
+            "internalType": "bytes"
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "outcome",
+        "type": "uint8",
+        "internalType": "enum Leash.Outcome"
+      },
+      {
+        "name": "pendingId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "payBySig",
     "inputs": [
       {
@@ -601,6 +757,11 @@ export const leashAbi = [
             "internalType": "bytes32"
           },
           {
+            "name": "pqSigHash",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
             "name": "nonce",
             "type": "uint256",
             "internalType": "uint256"
@@ -616,6 +777,23 @@ export const leashAbi = [
         "name": "signature",
         "type": "bytes",
         "internalType": "bytes"
+      },
+      {
+        "name": "proof",
+        "type": "tuple",
+        "internalType": "struct Leash.PqProof",
+        "components": [
+          {
+            "name": "publicKey",
+            "type": "bytes",
+            "internalType": "bytes"
+          },
+          {
+            "name": "signature",
+            "type": "bytes",
+            "internalType": "bytes"
+          }
+        ]
       }
     ],
     "outputs": [
@@ -671,6 +849,38 @@ export const leashAbi = [
   },
   {
     "type": "function",
+    "name": "pqKeyHash",
+    "inputs": [
+      {
+        "name": "payee",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "pqVerifier",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "preview",
     "inputs": [
       {
@@ -692,6 +902,11 @@ export const leashAbi = [
         "name": "invoiceId",
         "type": "bytes32",
         "internalType": "bytes32"
+      },
+      {
+        "name": "pqKey",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "outputs": [
@@ -707,6 +922,19 @@ export const leashAbi = [
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "registerPqKey",
+    "inputs": [
+      {
+        "name": "publicKey",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -789,6 +1017,24 @@ export const leashAbi = [
       },
       {
         "name": "allowed",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setRequirePqInvoice",
+    "inputs": [
+      {
+        "name": "mandateId",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "required",
         "type": "bool",
         "internalType": "bool"
       }
@@ -950,6 +1196,55 @@ export const leashAbi = [
   },
   {
     "type": "event",
+    "name": "InvoiceAttested",
+    "inputs": [
+      {
+        "name": "mandateId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "payee",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "invoiceId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "digest",
+        "type": "bytes32",
+        "indexed": false,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "keyHash",
+        "type": "bytes32",
+        "indexed": false,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "signatureHash",
+        "type": "bytes32",
+        "indexed": false,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "verifiedOnChain",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "InvoiceReset",
     "inputs": [
       {
@@ -1014,10 +1309,35 @@ export const leashAbi = [
         "internalType": "uint64"
       },
       {
+        "name": "requirePqInvoice",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
+      },
+      {
         "name": "label",
         "type": "bytes32",
         "indexed": false,
         "internalType": "bytes32"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "MandatePqRequirementSet",
+    "inputs": [
+      {
+        "name": "mandateId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "required",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
       }
     ],
     "anonymous": false
@@ -1273,6 +1593,25 @@ export const leashAbi = [
   },
   {
     "type": "event",
+    "name": "PqKeyRegistered",
+    "inputs": [
+      {
+        "name": "payee",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "keyHash",
+        "type": "bytes32",
+        "indexed": false,
+        "internalType": "bytes32"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "Withdrawn",
     "inputs": [
       {
@@ -1295,6 +1634,11 @@ export const leashAbi = [
       }
     ],
     "anonymous": false
+  },
+  {
+    "type": "error",
+    "name": "BadPqKey",
+    "inputs": []
   },
   {
     "type": "error",
@@ -1413,6 +1757,11 @@ export const leashAbi = [
         "internalType": "enum Leash.Reason"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "ProofMismatch",
+    "inputs": []
   },
   {
     "type": "error",

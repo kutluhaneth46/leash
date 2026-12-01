@@ -46,18 +46,21 @@ contract LeashAevumForkTest is Test {
         leash.depositWithAuthorization(owner, amount, 0, vb, nonce, v, r, s);
     }
 
+    function _noProof() internal pure returns (Leash.PqProof memory p) {}
+
     function _signedPay(uint256 id, uint256 amount, bytes32 inv) internal returns (Leash.Outcome o) {
-        Leash.PayIntent memory it = Leash.PayIntent(id, vendor, amount, inv, 1, block.timestamp + 10 minutes);
+        Leash.PayIntent memory it =
+            Leash.PayIntent(id, vendor, amount, inv, bytes32(0), 1, block.timestamp + 10 minutes);
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(agentKey, leash.hashPayIntent(it));
         vm.prank(relayer);
-        (o,) = leash.payBySig(it, abi.encodePacked(r, s, v));
+        (o,) = leash.payBySig(it, abi.encodePacked(r, s, v), _noProof());
     }
 
     function test_fork_fullFlowOnRealTusd8() public {
         assertEq(TUSD8.decimals(), 6);
         (owner, ownerKey) = makeAddrAndKey("fork-owner");
         (agent, agentKey) = makeAddrAndKey("fork-agent");
-        leash = new Leash(TUSD8);
+        leash = new Leash(TUSD8, address(0));
         deal(address(TUSD8), owner, 100e6);
 
         // gasless deposit with the real EIP-3009 receiveWithAuthorization
@@ -68,7 +71,9 @@ contract LeashAevumForkTest is Test {
         address[] memory p = new address[](1);
         p[0] = vendor;
         vm.prank(owner);
-        uint256 id = leash.createMandate(agent, 20e6, 30e6, 10e6, uint64(block.timestamp + 1 days), p, "fork");
+        uint256 id = leash.createMandate(
+            Leash.Terms(agent, 20e6, 30e6, 10e6, uint64(block.timestamp + 1 days), false, bytes32("fork")), p
+        );
 
         vm.prank(agent);
         (Leash.Outcome o,) = leash.pay(id, vendor, 5e6, keccak256("INV-F1"));

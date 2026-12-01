@@ -32,7 +32,7 @@ test("agent pays real tUSD8 on a fork of Aevum testnet", { skip: !reachable && "
   const bal = (a: Address) => h.pub.readContract({ address: TUSD8_AEVUM, abi: erc20Abi, functionName: "balanceOf", args: [a] });
   assert.equal(await bal(owner), 200_000_000n);
 
-  const leash = await deploy(h, OWNER, "Leash.sol/Leash.json", [TUSD8_AEVUM]);
+  const leash = await deploy(h, OWNER, "Leash.sol/Leash.json", [TUSD8_AEVUM, "0x0000000000000000000000000000000000000000"]);
   await send(h, OWNER, TUSD8_AEVUM, erc20Abi, "approve", [leash, 100_000_000n]);
   await send(h, OWNER, leash, leashAbi, "deposit", [100_000_000n]);
 
@@ -40,7 +40,11 @@ test("agent pays real tUSD8 on a fork of Aevum testnet", { skip: !reachable && "
   const agentAddr = privateKeyToAccount(agentKey).address;
   const now = (await h.pub.getBlock()).timestamp;
   const r = await send(h, OWNER, leash, leashAbi, "createMandate", [
-    agentAddr, 30_000_000n, 50_000_000n, 10_000_000n, now + 86400n, [vendor], "0x" + "00".repeat(32),
+    {
+      agent: agentAddr, perTxCap: 30_000_000n, dailyBudget: 50_000_000n, approvalThreshold: 10_000_000n,
+      expiry: now + 86400n, requirePqInvoice: false, label: "0x" + "00".repeat(32),
+    },
+    [vendor],
   ]);
   const id = parseEventLogs({ abi: leashAbi, logs: r.logs, eventName: "MandateCreated" })[0].args.mandateId;
 

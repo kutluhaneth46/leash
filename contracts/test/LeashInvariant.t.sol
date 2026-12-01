@@ -57,21 +57,34 @@ contract LeashHandler is Test {
         ghostVault -= amount;
     }
 
-    function create(uint256 o, uint256 a, uint256 cap, uint256 budget, uint256 thr, uint256 dur, uint256 pmask)
-        external
-    {
+    function create(
+        uint256 o,
+        uint256 a,
+        uint256 cap,
+        uint256 budget,
+        uint256 thr,
+        uint256 dur,
+        uint256 pmask
+    ) external {
         cap = bound(cap, 1, 1_000e6);
         budget = bound(budget, cap, 3_000e6);
         thr = bound(thr, 0, cap);
         dur = bound(dur, 1 hours, 60 days);
         uint256 n;
-        for (uint256 i; i < 3; ++i) if (pmask & (1 << i) != 0) n++;
+        for (uint256 i; i < 3; ++i) {
+            if (pmask & (1 << i) != 0) n++;
+        }
         address[] memory list = new address[](n);
         n = 0;
         // payee 3 is never allowlisted anywhere
-        for (uint256 i; i < 3; ++i) if (pmask & (1 << i) != 0) list[n++] = payees[i];
+        for (uint256 i; i < 3; ++i) {
+            if (pmask & (1 << i) != 0) list[n++] = payees[i];
+        }
         vm.prank(owners[o % 2]);
-        uint256 id = leash.createMandate(agents[a % 3], cap, budget, thr, uint64(block.timestamp + dur), list, 0);
+        uint256 id = leash.createMandate(
+            Leash.Terms(agents[a % 3], cap, budget, thr, uint64(block.timestamp + dur), false, bytes32(0)),
+            list
+        );
         mandateIds.push(id);
     }
 
@@ -175,7 +188,7 @@ contract LeashInvariantTest is Test {
     function setUp() public {
         vm.warp(1_780_000_000);
         usd = new TestUSD8();
-        leash = new Leash(ITUSD8(address(usd)));
+        leash = new Leash(ITUSD8(address(usd)), address(0));
         handler = new LeashHandler(leash, usd);
         targetContract(address(handler));
     }
@@ -188,10 +201,14 @@ contract LeashInvariantTest is Test {
 
     function invariant_paidMatchesMandateTotals() public view {
         uint256 sum;
-        for (uint256 i = 1; i <= leash.mandateCount(); ++i) sum += leash.getMandate(i).totalSpent;
+        for (uint256 i = 1; i <= leash.mandateCount(); ++i) {
+            sum += leash.getMandate(i).totalSpent;
+        }
         assertEq(sum, handler.ghostPaid());
         uint256 received;
-        for (uint256 i; i < 4; ++i) received += usd.balanceOf(handler.payees(i));
+        for (uint256 i; i < 4; ++i) {
+            received += usd.balanceOf(handler.payees(i));
+        }
         assertEq(received, handler.ghostPaid());
     }
 

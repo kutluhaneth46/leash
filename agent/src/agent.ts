@@ -4,6 +4,7 @@ import type { Address } from "viem";
 import { formatAmount, parseInvoice, type Invoice } from "./invoice.ts";
 import { TRANSIENT_REASONS, type LeashClient } from "./leash.ts";
 import { txLink } from "./chain.ts";
+import { pqKeyHash, pqVerify } from "./pq.ts";
 import { loadState, saveState, type AgentState, type Decision } from "./state.ts";
 
 export type AgentOptions = {
@@ -112,7 +113,19 @@ export class InvoiceAgent {
     if (prior && (FINAL.has(prior.status) || prior.status === "queued")) return false;
 
     const { client, mandateId } = this.o;
-    const p = await client.preview(mandateId, inv.payee, inv.amount, inv.invoiceId);
+
+    if (inv.billTo && inv.billTo !== this.owner)
+      return this.refuse(state, inv, name, `invoice is billed to ${inv.billTo}, not to the mandate owner`);
+
+    // A signed invoice is checked here before any money moves. The contract checks the key against the
+    // payee's registration and anchors the proof; once the Aevum precompile is live it verifies it too.
+    if (inv.pq) {
+      const digest = await client.invoiceDigest(this.owner!, inv.payee, inv.amount, inv.invoiceId);
+      if (!pqVerify(digest, inv.pq)) return this.refuse(state, inv, name, "ML-DSA-65 signature does not verify");
+    }
+
+    const pqKey = inv.pq ? pqKeyHash(inv.pq.publicKey) : undefined;
+    const p = await client.preview(mandateId, inv.payee, inv.amount, inv.invoiceId, pqKey);
 
     if (prior?.status === "blocked" && p.outcome === "Blocked") return false; // nothing changed, don't spam
 
@@ -133,7 +146,7 @@ export class InvoiceAgent {
     }
 
     try {
-      const r = await client.pay(mandateId, inv.payee, inv.amount, inv.invoiceId);
+      const r = await client.pay(mandateId, inv.payee, inv.amount, inv.invoiceId, inv.pq);
       const link = txLink(client.chain, r.txHash);
       const status = r.outcome === "Paid" ? "paid" : r.outcome === "Queued" ? "queued" : "blocked";
       this.record(state, inv, name, {
@@ -142,10 +155,11 @@ export class InvoiceAgent {
         pendingId: r.pendingId?.toString(),
         txHash: r.txHash,
         link,
+        pq: r.attested ? "anchored" : undefined,
       });
       const what =
         status === "paid"
-          ? `paid ${inv.amountText} tUSD8 to ${inv.vendor}`
+          ? `paid ${inv.amountText} tUSD8 to ${inv.vendor}${r.attested ? ", ML-DSA invoice proof anchored" : ""}`
           : status === "queued"
             ? `above approval threshold, waiting for owner as pending #${r.pendingId}`
             : `refused by the contract (${r.reason})${TRANSIENT_REASONS.has(r.reason ?? "") ? ", will retry when it clears" : ""}`;
@@ -156,6 +170,14 @@ export class InvoiceAgent {
       this.o.log(`[leash] ${inv.number}: send failed, will retry: ${(e as Error).message.split("\n")[0]}`);
       return false;
     }
+  }
+
+  /** Refused before sending: nothing on chain can tell this case apart, so the agent stops it itself. */
+  private refuse(state: AgentState, inv: Invoice, name: string, why: string): boolean {
+    if (state.decisions[inv.invoiceId]?.reason === why) return false;
+    this.record(state, inv, name, { status: "blocked", reason: why });
+    this.o.log(`[leash] ${inv.number}: refused, ${why}, not sent`);
+    return false;
   }
 
   private invalid(state: AgentState, name: string, error: string): boolean {

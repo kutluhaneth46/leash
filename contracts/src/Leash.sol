@@ -14,6 +14,9 @@ import {ITUSD8} from "./ITUSD8.sol";
 ///         a per payment cap, a daily budget, a payee allowlist, an expiry, owner approval above a
 ///         threshold, invoice deduplication and a one transaction kill switch.
 ///         Every decision the agent asks for, including refusals, ends up as an event on chain.
+///         Invoices can carry a post quantum ML-DSA-65 signature from the payee. The contract checks it
+///         against the key the payee registered, binds it to the exact payment, and anchors it on chain.
+///         Once Aevum ships its ML-DSA-65 precompile, a deployment with `pqVerifier` set verifies it on chain too.
 contract Leash is EIP712, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -29,7 +32,10 @@ contract Leash is EIP712, ReentrancyGuard {
         OverPerTxCap,
         OverDailyBudget,
         InsufficientVault,
-        DuplicateInvoice
+        DuplicateInvoice,
+        MissingPqProof,
+        PqKeyMismatch,
+        BadPqSignature
     }
 
     enum Outcome {
@@ -58,6 +64,7 @@ contract Leash is EIP712, ReentrancyGuard {
         uint64 expiry;
         uint32 epoch;
         bool revoked;
+        bool requirePqInvoice;
         address agent;
         uint256 perTxCap;
         uint256 dailyBudget;
@@ -76,21 +83,45 @@ contract Leash is EIP712, ReentrancyGuard {
         bytes32 invoiceId;
     }
 
+    /// @notice What the owner grants an agent.
+    struct Terms {
+        address agent;
+        uint256 perTxCap;
+        uint256 dailyBudget;
+        uint256 approvalThreshold;
+        uint64 expiry;
+        bool requirePqInvoice;
+        bytes32 label;
+    }
+
     /// @notice A payment request signed by the agent, so the agent key never needs gas.
+    ///         `pqSigHash` is keccak256 of the payee's ML-DSA-65 signature, or zero for an unsigned invoice,
+    ///         so a relayer can't swap the attached proof.
     struct PayIntent {
         uint256 mandateId;
         address payee;
         uint256 amount;
         bytes32 invoiceId;
+        bytes32 pqSigHash;
         uint256 nonce;
         uint256 deadline;
+    }
+
+    /// @notice The payee's ML-DSA-65 public key and its signature over `invoiceDigest(...)`.
+    struct PqProof {
+        bytes publicKey;
+        bytes signature;
     }
 
     // -------------------------------------------------------------- constants
 
     bytes32 public constant PAY_INTENT_TYPEHASH = keccak256(
-        "PayIntent(uint256 mandateId,address payee,uint256 amount,bytes32 invoiceId,uint256 nonce,uint256 deadline)"
+        "PayIntent(uint256 mandateId,address payee,uint256 amount,bytes32 invoiceId,bytes32 pqSigHash,uint256 nonce,uint256 deadline)"
     );
+    /// @notice Domain tag of the invoice digest a payee signs with ML-DSA-65.
+    bytes32 public constant PQ_INVOICE_TAG = keccak256("LEASH_PQ_INVOICE_V1");
+    uint256 public constant MLDSA65_PUBLIC_KEY_LENGTH = 1952;
+    uint256 public constant MLDSA65_SIGNATURE_LENGTH = 3309;
     /// @notice How long a payment above the threshold waits for the owner before it lapses.
     uint256 public constant PENDING_TTL = 7 days;
     /// @notice The longest a single mandate may live. Short leashes are the point.
@@ -100,6 +131,9 @@ contract Leash is EIP712, ReentrancyGuard {
     // ------------------------------------------------------------------ state
 
     ITUSD8 public immutable token;
+    /// @notice ML-DSA-65 verifier, the Aevum precompile once it is live. Zero on today's testnet, where the
+    ///         signature is anchored on chain and checked by the agent and the dashboard instead.
+    address public immutable pqVerifier;
 
     uint256 public mandateCount;
     uint256 public pendingCount;
@@ -112,6 +146,8 @@ contract Leash is EIP712, ReentrancyGuard {
     mapping(address owner => uint32) public ownerEpoch;
     mapping(address owner => mapping(bytes32 invoiceId => InvoiceState)) public invoiceState;
     mapping(uint256 mandateId => mapping(uint256 nonce => bool)) public intentNonceUsed;
+    /// @notice keccak256 of the ML-DSA-65 public key each payee registered from its own address.
+    mapping(address payee => bytes32) public pqKeyHash;
 
     // ----------------------------------------------------------------- events
 
@@ -125,10 +161,15 @@ contract Leash is EIP712, ReentrancyGuard {
         uint256 dailyBudget,
         uint256 approvalThreshold,
         uint64 expiry,
+        bool requirePqInvoice,
         bytes32 label
     );
     event MandateUpdated(
-        uint256 indexed mandateId, uint256 perTxCap, uint256 dailyBudget, uint256 approvalThreshold, uint64 expiry
+        uint256 indexed mandateId,
+        uint256 perTxCap,
+        uint256 dailyBudget,
+        uint256 approvalThreshold,
+        uint64 expiry
     );
     event PayeeSet(uint256 indexed mandateId, address indexed payee, bool allowed);
     event MandateRevoked(uint256 indexed mandateId, address indexed owner);
@@ -148,12 +189,29 @@ contract Leash is EIP712, ReentrancyGuard {
         bytes32 invoiceId
     );
     event PaymentBlocked(
-        uint256 indexed mandateId, address indexed payee, bytes32 indexed invoiceId, uint256 amount, Reason reason
+        uint256 indexed mandateId,
+        address indexed payee,
+        bytes32 indexed invoiceId,
+        uint256 amount,
+        Reason reason
     );
     event PendingApproved(uint256 indexed pendingId, uint256 indexed mandateId);
     event PendingRejected(uint256 indexed pendingId, uint256 indexed mandateId);
     event PendingExpired(uint256 indexed pendingId, uint256 indexed mandateId);
     event InvoiceReset(address indexed owner, bytes32 indexed invoiceId);
+    event PqKeyRegistered(address indexed payee, bytes32 keyHash);
+    event MandatePqRequirementSet(uint256 indexed mandateId, bool required);
+    /// @notice The payee's post quantum signature for this invoice, anchored next to the payment decision.
+    ///         The full key and signature are in this transaction's calldata for anyone to verify.
+    event InvoiceAttested(
+        uint256 indexed mandateId,
+        address indexed payee,
+        bytes32 indexed invoiceId,
+        bytes32 digest,
+        bytes32 keyHash,
+        bytes32 signatureHash,
+        bool verifiedOnChain
+    );
 
     // ----------------------------------------------------------------- errors
 
@@ -178,10 +236,13 @@ contract Leash is EIP712, ReentrancyGuard {
     error PendingStillOpen();
     error PolicyFailed(Reason reason);
     error InvoiceNotRejected();
+    error BadPqKey();
+    error ProofMismatch();
 
-    constructor(ITUSD8 token_) EIP712("Leash", "1") {
+    constructor(ITUSD8 token_, address pqVerifier_) EIP712("Leash", "2") {
         if (address(token_) == address(0)) revert ZeroAddress();
         token = token_;
+        pqVerifier = pqVerifier_;
     }
 
     // ------------------------------------------------------------------ vault
@@ -228,32 +289,42 @@ contract Leash is EIP712, ReentrancyGuard {
     // --------------------------------------------------------------- mandates
 
     /// @notice Put an agent on a leash. Amounts are in tUSD8 base units (6 decimals).
-    /// @param approvalThreshold payments strictly above this wait for the owner. Set it equal to
-    ///        `perTxCap` to never ask.
-    function createMandate(
-        address agent,
-        uint256 perTxCap,
-        uint256 dailyBudget,
-        uint256 approvalThreshold,
-        uint64 expiry,
-        address[] calldata payees,
-        bytes32 label
-    ) external returns (uint256 mandateId) {
-        if (agent == address(0)) revert ZeroAddress();
-        _checkLimits(perTxCap, dailyBudget, approvalThreshold, expiry);
+    ///         Payments strictly above `approvalThreshold` wait for the owner; set it equal to `perTxCap` to
+    ///         never ask. With `requirePqInvoice` the agent can only pay invoices the payee signed with ML-DSA-65.
+    function createMandate(Terms calldata t, address[] calldata payees) external returns (uint256 mandateId) {
+        if (t.agent == address(0)) revert ZeroAddress();
+        _checkLimits(t.perTxCap, t.dailyBudget, t.approvalThreshold, t.expiry);
 
         mandateId = ++mandateCount;
         Mandate storage m = _mandates[mandateId];
         m.owner = msg.sender;
-        m.agent = agent;
-        m.expiry = expiry;
+        m.agent = t.agent;
+        m.expiry = t.expiry;
         m.epoch = ownerEpoch[msg.sender];
-        m.perTxCap = perTxCap;
-        m.dailyBudget = dailyBudget;
-        m.approvalThreshold = approvalThreshold;
+        m.requirePqInvoice = t.requirePqInvoice;
+        m.perTxCap = t.perTxCap;
+        m.dailyBudget = t.dailyBudget;
+        m.approvalThreshold = t.approvalThreshold;
 
-        emit MandateCreated(mandateId, msg.sender, agent, perTxCap, dailyBudget, approvalThreshold, expiry, label);
+        emit MandateCreated(
+            mandateId,
+            msg.sender,
+            t.agent,
+            t.perTxCap,
+            t.dailyBudget,
+            t.approvalThreshold,
+            t.expiry,
+            t.requirePqInvoice,
+            t.label
+        );
         _setPayees(mandateId, payees, true);
+    }
+
+    /// @notice Turn the post quantum invoice requirement on or off for a live mandate.
+    function setRequirePqInvoice(uint256 mandateId, bool required) external {
+        Mandate storage m = _ownedLive(mandateId);
+        m.requirePqInvoice = required;
+        emit MandatePqRequirementSet(mandateId, required);
     }
 
     function updateMandate(
@@ -293,6 +364,29 @@ contract Leash is EIP712, ReentrancyGuard {
         emit AllMandatesRevoked(msg.sender, next);
     }
 
+    // ----------------------------------------------------------- post quantum
+
+    /// @notice A payee binds its ML-DSA-65 public key to its address. Sending this from the payee's own
+    ///         ECDSA account is what links the two keys. Registering again rotates the key.
+    function registerPqKey(bytes calldata publicKey) external {
+        if (publicKey.length != MLDSA65_PUBLIC_KEY_LENGTH) revert BadPqKey();
+        bytes32 h = keccak256(publicKey);
+        pqKeyHash[msg.sender] = h;
+        emit PqKeyRegistered(msg.sender, h);
+    }
+
+    /// @notice The 32 bytes a payee signs with ML-DSA-65 for one invoice. It binds the chain, the token,
+    ///         who is billed, who is paid, the amount and the invoice id.
+    function invoiceDigest(address billTo, address payee, uint256 amount, bytes32 invoiceId)
+        public
+        view
+        returns (bytes32)
+    {
+        return keccak256(
+            abi.encode(PQ_INVOICE_TAG, block.chainid, address(token), billTo, payee, amount, invoiceId)
+        );
+    }
+
     // --------------------------------------------------------------- payments
 
     /// @notice Called by the agent. Pays, queues for approval, or records a refusal. Policy refusals do not
@@ -304,11 +398,25 @@ contract Leash is EIP712, ReentrancyGuard {
     {
         Mandate storage m = _existing(mandateId);
         if (msg.sender != m.agent) revert NotAgent();
-        return _pay(mandateId, m, payee, amount, invoiceId);
+        return _pay(mandateId, m, payee, amount, invoiceId, false, msg.data[0:0], msg.data[0:0]);
     }
 
-    /// @notice Same as `pay`, but the agent only signs. Anyone can relay, the agent key holds no gas.
-    function payBySig(PayIntent calldata intent, bytes calldata signature)
+    /// @notice Same as `pay`, for an invoice the payee signed with ML-DSA-65.
+    function payAttested(
+        uint256 mandateId,
+        address payee,
+        uint256 amount,
+        bytes32 invoiceId,
+        PqProof calldata proof
+    ) external nonReentrant returns (Outcome outcome, uint256 pendingId) {
+        Mandate storage m = _existing(mandateId);
+        if (msg.sender != m.agent) revert NotAgent();
+        return _pay(mandateId, m, payee, amount, invoiceId, true, proof.publicKey, proof.signature);
+    }
+
+    /// @notice Same as `pay` or `payAttested`, but the agent only signs. Anyone can relay; the agent key holds
+    ///         no gas. `proof` must be empty when `intent.pqSigHash` is zero, and match it otherwise.
+    function payBySig(PayIntent calldata intent, bytes calldata signature, PqProof calldata proof)
         external
         nonReentrant
         returns (Outcome outcome, uint256 pendingId)
@@ -318,8 +426,23 @@ contract Leash is EIP712, ReentrancyGuard {
         if (intentNonceUsed[intent.mandateId][intent.nonce]) revert NonceUsed();
         address signer = ECDSA.recover(hashPayIntent(intent), signature);
         if (signer != m.agent) revert BadSignature();
+        bool attested = intent.pqSigHash != bytes32(0);
+        if (attested
+                ? keccak256(proof.signature) != intent.pqSigHash
+                : proof.signature.length + proof.publicKey.length != 0) {
+            revert ProofMismatch();
+        }
         intentNonceUsed[intent.mandateId][intent.nonce] = true;
-        return _pay(intent.mandateId, m, intent.payee, intent.amount, intent.invoiceId);
+        return _pay(
+            intent.mandateId,
+            m,
+            intent.payee,
+            intent.amount,
+            intent.invoiceId,
+            attested,
+            proof.publicKey,
+            proof.signature
+        );
     }
 
     /// @notice The owner releases a payment that was above the threshold. The full policy is checked again
@@ -391,8 +514,9 @@ contract Leash is EIP712, ReentrancyGuard {
         return spent >= m.dailyBudget ? 0 : m.dailyBudget - spent;
     }
 
-    /// @notice Dry run of `pay`: what would happen to this request right now. The agent calls this first.
-    function preview(uint256 mandateId, address payee, uint256 amount, bytes32 invoiceId)
+    /// @notice Dry run of `pay` (when `pqKey` is zero) or `payAttested` with the key whose keccak256 is
+    ///         `pqKey`, assuming the signature itself is valid. The agent calls this first.
+    function preview(uint256 mandateId, address payee, uint256 amount, bytes32 invoiceId, bytes32 pqKey)
         external
         view
         returns (Outcome outcome, Reason reason)
@@ -400,6 +524,13 @@ contract Leash is EIP712, ReentrancyGuard {
         Mandate storage m = _mandates[mandateId];
         if (m.owner == address(0)) revert UnknownMandate();
         reason = _requestReason(mandateId, m, payee, amount, invoiceId);
+        if (reason == Reason.None) {
+            if (pqKey != bytes32(0)) {
+                if (pqKeyHash[payee] != pqKey) reason = Reason.PqKeyMismatch;
+            } else if (m.requirePqInvoice) {
+                reason = Reason.MissingPqProof;
+            }
+        }
         if (reason != Reason.None) return (Outcome.Blocked, reason);
         return (amount > m.approvalThreshold ? Outcome.Queued : Outcome.Paid, Reason.None);
     }
@@ -413,6 +544,7 @@ contract Leash is EIP712, ReentrancyGuard {
                     intent.payee,
                     intent.amount,
                     intent.invoiceId,
+                    intent.pqSigHash,
                     intent.nonce,
                     intent.deadline
                 )
@@ -427,13 +559,26 @@ contract Leash is EIP712, ReentrancyGuard {
 
     // --------------------------------------------------------------- internal
 
-    function _pay(uint256 mandateId, Mandate storage m, address payee, uint256 amount, bytes32 invoiceId)
-        internal
-        returns (Outcome, uint256)
-    {
+    function _pay(
+        uint256 mandateId,
+        Mandate storage m,
+        address payee,
+        uint256 amount,
+        bytes32 invoiceId,
+        bool attested,
+        bytes calldata pqPublicKey,
+        bytes calldata pqSignature
+    ) internal returns (Outcome, uint256) {
         if (invoiceId == bytes32(0)) revert InvalidInvoice();
 
         Reason reason = _requestReason(mandateId, m, payee, amount, invoiceId);
+        if (reason == Reason.None) {
+            if (attested) {
+                reason = _attest(mandateId, m.owner, payee, amount, invoiceId, pqPublicKey, pqSignature);
+            } else if (m.requirePqInvoice) {
+                reason = Reason.MissingPqProof;
+            }
+        }
         if (reason != Reason.None) {
             emit PaymentBlocked(mandateId, payee, invoiceId, amount, reason);
             return (Outcome.Blocked, 0);
@@ -458,6 +603,35 @@ contract Leash is EIP712, ReentrancyGuard {
         return (Outcome.Paid, 0);
     }
 
+    /// @dev Checks the proof against the payee's registered key, verifies it on chain when a verifier exists,
+    ///      and anchors it. Returns a refusal reason instead of reverting.
+    function _attest(
+        uint256 mandateId,
+        address billTo,
+        address payee,
+        uint256 amount,
+        bytes32 invoiceId,
+        bytes calldata publicKey,
+        bytes calldata signature
+    ) internal returns (Reason) {
+        bytes32 keyHash = pqKeyHash[payee];
+        if (
+            keyHash == bytes32(0) || publicKey.length != MLDSA65_PUBLIC_KEY_LENGTH
+                || keccak256(publicKey) != keyHash
+        ) return Reason.PqKeyMismatch;
+        if (signature.length != MLDSA65_SIGNATURE_LENGTH) return Reason.BadPqSignature;
+
+        bytes32 digest = invoiceDigest(billTo, payee, amount, invoiceId);
+        bool onChain = pqVerifier != address(0);
+        if (onChain) {
+            (bool ok, bytes memory ret) =
+                pqVerifier.staticcall(abi.encode(publicKey, abi.encodePacked(digest), signature));
+            if (!ok || ret.length < 32 || !abi.decode(ret, (bool))) return Reason.BadPqSignature;
+        }
+        emit InvoiceAttested(mandateId, payee, invoiceId, digest, keyHash, keccak256(signature), onChain);
+        return Reason.None;
+    }
+
     function _execute(
         uint256 mandateId,
         Mandate storage m,
@@ -480,11 +654,13 @@ contract Leash is EIP712, ReentrancyGuard {
         emit PaymentExecuted(mandateId, payee, invoiceId, amount, pendingId);
     }
 
-    function _requestReason(uint256 mandateId, Mandate storage m, address payee, uint256 amount, bytes32 invoiceId)
-        internal
-        view
-        returns (Reason)
-    {
+    function _requestReason(
+        uint256 mandateId,
+        Mandate storage m,
+        address payee,
+        uint256 amount,
+        bytes32 invoiceId
+    ) internal view returns (Reason) {
         Reason reason = _policy(mandateId, m, payee, amount);
         if (reason != Reason.None) return reason;
         if (invoiceState[m.owner][invoiceId] != InvoiceState.None) return Reason.DuplicateInvoice;
@@ -521,14 +697,18 @@ contract Leash is EIP712, ReentrancyGuard {
         view
     {
         if (perTxCap == 0 || perTxCap > dailyBudget || approvalThreshold > perTxCap) revert InvalidLimits();
-        if (expiry <= block.timestamp || expiry > block.timestamp + MAX_MANDATE_DURATION) revert InvalidExpiry();
+        if (expiry <= block.timestamp || expiry > block.timestamp + MAX_MANDATE_DURATION) {
+            revert InvalidExpiry();
+        }
     }
 
     function _setPayees(uint256 mandateId, address[] calldata payees, bool allowed) internal {
         if (payees.length > MAX_PAYEES_PER_CALL) revert TooManyPayees();
         for (uint256 i; i < payees.length; ++i) {
             address payee = payees[i];
-            if (payee == address(0) || payee == address(this) || payee == address(token)) revert InvalidPayee();
+            if (payee == address(0) || payee == address(this) || payee == address(token)) {
+                revert InvalidPayee();
+            }
             payeeAllowed[mandateId][payee] = allowed;
             emit PayeeSet(mandateId, payee, allowed);
         }

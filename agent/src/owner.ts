@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Owner side commands, for setting up a demo from a terminal before the dashboard exists.
 //   node src/owner.ts deposit 50
-//   node src/owner.ts mandate <agent> <perTxCap> <dailyBudget> <approvalAbove> <days> <payee,payee,...> [label]
+//   node src/owner.ts mandate <agent> <perTxCap> <dailyBudget> <approvalAbove> <days> <payee,payee,...> [label] [pq]
 //   node src/owner.ts approve <pendingId> | reject <pendingId> | revoke <mandateId> | revoke-all | withdraw <amount>
+//   node src/owner.ts require-pq <mandateId> [off]
 import { createPublicClient, createWalletClient, erc20Abi, getAddress, http, parseEventLogs, stringToHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { aevumTestnet, localChain, txLink, TUSD8_AEVUM } from "./chain.ts";
@@ -42,16 +43,19 @@ switch (cmd) {
     await call(leash, leashAbi, "withdraw", [parseAmount(a[0]), account.address]);
     break;
   case "mandate": {
-    const [agent, cap, budget, above, days, payees, label = "leash"] = a;
+    const [agent, cap, budget, above, days, payees, label = "leash", pq = "off"] = a;
     const head = await pub.getBlock();
     const r = await call(leash, leashAbi, "createMandate", [
-      getAddress(agent),
-      parseAmount(cap),
-      parseAmount(budget),
-      parseAmount(above),
-      head.timestamp + BigInt(Math.round(Number(days) * 86400)),
+      {
+        agent: getAddress(agent),
+        perTxCap: parseAmount(cap),
+        dailyBudget: parseAmount(budget),
+        approvalThreshold: parseAmount(above),
+        expiry: head.timestamp + BigInt(Math.round(Number(days) * 86400)),
+        requirePqInvoice: pq === "pq",
+        label: stringToHex(label.slice(0, 31), { size: 32 }),
+      },
       payees.split(",").map((p) => getAddress(p.trim())),
-      stringToHex(label.slice(0, 31), { size: 32 }),
     ]);
     const ev = parseEventLogs({ abi: leashAbi, logs: r.logs, eventName: "MandateCreated" })[0];
     console.log(`mandate id ${ev.args.mandateId}`);
@@ -66,10 +70,13 @@ switch (cmd) {
   case "revoke":
     await call(leash, leashAbi, "revoke", [BigInt(a[0])]);
     break;
+  case "require-pq":
+    await call(leash, leashAbi, "setRequirePqInvoice", [BigInt(a[0]), a[1] !== "off"]);
+    break;
   case "revoke-all":
     await call(leash, leashAbi, "revokeAll", []);
     break;
   default:
-    console.log("commands: deposit, withdraw, mandate, approve, reject, revoke, revoke-all");
+    console.log("commands: deposit, withdraw, mandate, require-pq, approve, reject, revoke, revoke-all");
     process.exit(cmd ? 1 : 0);
 }

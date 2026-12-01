@@ -14,7 +14,7 @@ contract Deploy is Script {
         address token = vm.envOr("TOKEN", AEVUM_TUSD8);
         if (block.chainid == 44005) require(token == AEVUM_TUSD8, "use the real tUSD8 on Aevum");
         vm.startBroadcast();
-        leash = new Leash(ITUSD8(token));
+        leash = new Leash(ITUSD8(token), vm.envOr("PQ_VERIFIER", address(0)));
         vm.stopBroadcast();
         console2.log("Leash deployed at", address(leash));
         console2.log("token", token);

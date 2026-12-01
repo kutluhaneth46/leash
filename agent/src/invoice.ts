@@ -1,4 +1,5 @@
-import { getAddress, isAddress, keccak256, toBytes, type Address, type Hex } from "viem";
+import { getAddress, isAddress, isHex, keccak256, toBytes, type Address, type Hex } from "viem";
+import { PQ_PUBLIC_KEY_BYTES, PQ_SIGNATURE_BYTES, type PqProof } from "./pq.ts";
 
 export type Invoice = {
   number: string;
@@ -10,6 +11,10 @@ export type Invoice = {
   dueDate?: string;
   memo?: string;
   invoiceId: Hex;
+  /** Who the vendor says it is billing. When present it must match the mandate owner. */
+  billTo?: Address;
+  /** The vendor's ML-DSA-65 public key and signature over Leash.invoiceDigest. */
+  pq?: PqProof;
 };
 
 export type ParseResult = { ok: true; invoice: Invoice } | { ok: false; error: string };
@@ -75,7 +80,27 @@ export function parseInvoice(raw: unknown, now: Date = new Date()): ParseResult 
     if (Date.parse(r.dueDate) - now.getTime() > 366 * 86_400_000) return { ok: false, error: "dueDate too far out" };
   }
 
+  // the memo is free text from a stranger: it is kept for the log and never read as an instruction
   const memo = typeof r.memo === "string" ? r.memo.slice(0, 200) : undefined;
+
+  let billTo: Address | undefined;
+  if (r.billTo !== undefined) {
+    if (typeof r.billTo !== "string" || !isAddress(r.billTo, { strict: false }))
+      return { ok: false, error: "billTo is not an address" };
+    billTo = getAddress(r.billTo);
+  }
+
+  let pq: PqProof | undefined;
+  if (r.pq !== undefined) {
+    const q = r.pq as Record<string, unknown> | null;
+    if (!q || typeof q !== "object" || !isHex(q.publicKey) || !isHex(q.signature))
+      return { ok: false, error: "pq must hold hex publicKey and signature" };
+    if ((q.publicKey.length - 2) / 2 !== PQ_PUBLIC_KEY_BYTES)
+      return { ok: false, error: "pq publicKey is not an ML-DSA-65 key" };
+    if ((q.signature.length - 2) / 2 !== PQ_SIGNATURE_BYTES)
+      return { ok: false, error: "pq signature is not an ML-DSA-65 signature" };
+    pq = { publicKey: q.publicKey, signature: q.signature };
+  }
 
   return {
     ok: true,
@@ -89,6 +114,8 @@ export function parseInvoice(raw: unknown, now: Date = new Date()): ParseResult 
       dueDate,
       memo,
       invoiceId: invoiceIdFor(payee, number),
+      billTo,
+      pq,
     },
   };
 }

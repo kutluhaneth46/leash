@@ -8,7 +8,7 @@ import {ITUSD8} from "../src/ITUSD8.sol";
 contract LeashVaultTest is LeashBase {
     function test_constructor_rejectsZeroToken() public {
         vm.expectRevert(Leash.ZeroAddress.selector);
-        new Leash(ITUSD8(address(0)));
+        new Leash(ITUSD8(address(0)), address(0));
     }
 
     function test_deposit_creditsSender() public view {
@@ -51,8 +51,9 @@ contract LeashVaultTest is LeashBase {
         view
         returns (uint8 v, bytes32 r, bytes32 s)
     {
-        bytes32 structHash =
-            keccak256(abi.encode(usd.RECEIVE_TYPEHASH(), from, address(leash), value, 0, validBefore, nonce));
+        bytes32 structHash = keccak256(
+            abi.encode(usd.RECEIVE_TYPEHASH(), from, address(leash), value, 0, validBefore, nonce)
+        );
         bytes32 digest = keccak256(abi.encodePacked("\x19\x01", usd.DOMAIN_SEPARATOR(), structHash));
         (v, r, s) = vm.sign(key, digest);
     }
@@ -88,7 +89,7 @@ contract LeashMandateTest is LeashBase {
     function test_create_storesEverything() public {
         uint64 exp = uint64(block.timestamp + 30 days);
         vm.expectEmit(true, true, true, true);
-        emit Leash.MandateCreated(1, owner, agent, CAP, BUDGET, THRESHOLD, exp, bytes32("ops"));
+        emit Leash.MandateCreated(1, owner, agent, CAP, BUDGET, THRESHOLD, exp, false, bytes32("ops"));
         uint256 id = _mandate();
         assertEq(id, 1);
         Leash.Mandate memory m = leash.getMandate(id);
@@ -111,33 +112,40 @@ contract LeashMandateTest is LeashBase {
         uint64 exp = uint64(block.timestamp + 1 days);
         vm.startPrank(owner);
         vm.expectRevert(Leash.ZeroAddress.selector);
-        leash.createMandate(address(0), CAP, BUDGET, THRESHOLD, exp, p, 0);
+        leash.createMandate(Leash.Terms(address(0), CAP, BUDGET, THRESHOLD, exp, false, bytes32(0)), p);
         vm.expectRevert(Leash.InvalidLimits.selector);
-        leash.createMandate(agent, 0, BUDGET, 0, exp, p, 0);
+        leash.createMandate(Leash.Terms(agent, 0, BUDGET, 0, exp, false, bytes32(0)), p);
         vm.expectRevert(Leash.InvalidLimits.selector);
-        leash.createMandate(agent, BUDGET + 1, BUDGET, THRESHOLD, exp, p, 0);
+        leash.createMandate(Leash.Terms(agent, BUDGET + 1, BUDGET, THRESHOLD, exp, false, bytes32(0)), p);
         vm.expectRevert(Leash.InvalidLimits.selector);
-        leash.createMandate(agent, CAP, BUDGET, CAP + 1, exp, p, 0);
+        leash.createMandate(Leash.Terms(agent, CAP, BUDGET, CAP + 1, exp, false, bytes32(0)), p);
         vm.expectRevert(Leash.InvalidExpiry.selector);
-        leash.createMandate(agent, CAP, BUDGET, THRESHOLD, uint64(block.timestamp), p, 0);
+        leash.createMandate(
+            Leash.Terms(agent, CAP, BUDGET, THRESHOLD, uint64(block.timestamp), false, bytes32(0)), p
+        );
         vm.expectRevert(Leash.InvalidExpiry.selector);
-        leash.createMandate(agent, CAP, BUDGET, THRESHOLD, uint64(block.timestamp + 366 days), p, 0);
+        leash.createMandate(
+            Leash.Terms(agent, CAP, BUDGET, THRESHOLD, uint64(block.timestamp + 366 days), false, bytes32(0)),
+            p
+        );
 
         address[] memory bad = new address[](1);
         bad[0] = address(0);
         vm.expectRevert(Leash.InvalidPayee.selector);
-        leash.createMandate(agent, CAP, BUDGET, THRESHOLD, exp, bad, 0);
+        leash.createMandate(Leash.Terms(agent, CAP, BUDGET, THRESHOLD, exp, false, bytes32(0)), bad);
         bad[0] = address(leash);
         vm.expectRevert(Leash.InvalidPayee.selector);
-        leash.createMandate(agent, CAP, BUDGET, THRESHOLD, exp, bad, 0);
+        leash.createMandate(Leash.Terms(agent, CAP, BUDGET, THRESHOLD, exp, false, bytes32(0)), bad);
         bad[0] = address(usd);
         vm.expectRevert(Leash.InvalidPayee.selector);
-        leash.createMandate(agent, CAP, BUDGET, THRESHOLD, exp, bad, 0);
+        leash.createMandate(Leash.Terms(agent, CAP, BUDGET, THRESHOLD, exp, false, bytes32(0)), bad);
 
         address[] memory many = new address[](51);
-        for (uint256 i; i < 51; ++i) many[i] = address(uint160(1000 + i));
+        for (uint256 i; i < 51; ++i) {
+            many[i] = address(uint160(1000 + i));
+        }
         vm.expectRevert(Leash.TooManyPayees.selector);
-        leash.createMandate(agent, CAP, BUDGET, THRESHOLD, exp, many, 0);
+        leash.createMandate(Leash.Terms(agent, CAP, BUDGET, THRESHOLD, exp, false, bytes32(0)), many);
         vm.stopPrank();
     }
 
@@ -267,7 +275,7 @@ contract LeashPayTest is LeashBase {
     function _expectBlocked(address payee, uint256 amount, bytes32 inv, Leash.Reason reason) internal {
         uint256 vault = leash.vaultBalance(owner);
         uint256 payeeBal = usd.balanceOf(payee);
-        (Leash.Outcome po, Leash.Reason pr) = leash.preview(id, payee, amount, inv);
+        (Leash.Outcome po, Leash.Reason pr) = leash.preview(id, payee, amount, inv, bytes32(0));
         assertEq(uint8(po), uint8(Leash.Outcome.Blocked), "preview outcome");
         assertEq(uint8(pr), uint8(reason), "preview reason");
         vm.expectEmit(true, true, true, true);
@@ -377,7 +385,7 @@ contract LeashApprovalTest is LeashBase {
     }
 
     function test_queue_holdsFunds() public {
-        (Leash.Outcome po,) = leash.preview(id, vendorA, 80e6, _inv("q"));
+        (Leash.Outcome po,) = leash.preview(id, vendorA, 80e6, _inv("q"), bytes32(0));
         assertEq(uint8(po), uint8(Leash.Outcome.Queued));
         vm.expectEmit(true, true, true, true);
         emit Leash.PaymentQueued(1, id, vendorA, 80e6, _inv("q"));
@@ -541,6 +549,7 @@ contract LeashSignatureTest is LeashBase {
             payee: vendorA,
             amount: 12e6,
             invoiceId: keccak256(abi.encode("sig", nonce)),
+            pqSigHash: bytes32(0),
             nonce: nonce,
             deadline: block.timestamp + 10 minutes
         });
@@ -550,21 +559,21 @@ contract LeashSignatureTest is LeashBase {
         Leash.PayIntent memory it = _intent(1);
         bytes memory sig = _signIntent(agentKey, it);
         vm.prank(relayer);
-        (Leash.Outcome o,) = leash.payBySig(it, sig);
+        (Leash.Outcome o,) = leash.payBySig(it, sig, _noProof());
         assertEq(uint8(o), uint8(Leash.Outcome.Paid));
         assertEq(usd.balanceOf(vendorA), 12e6);
         assertTrue(leash.intentNonceUsed(id, 1));
 
         vm.prank(relayer);
         vm.expectRevert(Leash.NonceUsed.selector);
-        leash.payBySig(it, sig);
+        leash.payBySig(it, sig, _noProof());
     }
 
     function test_payBySig_wrongSigner() public {
         Leash.PayIntent memory it = _intent(2);
         bytes memory sig = _signIntent(ownerKey, it);
         vm.expectRevert(Leash.BadSignature.selector);
-        leash.payBySig(it, sig);
+        leash.payBySig(it, sig, _noProof());
     }
 
     function test_payBySig_tamperedFields() public {
@@ -572,11 +581,11 @@ contract LeashSignatureTest is LeashBase {
         bytes memory sig = _signIntent(agentKey, it);
         it.amount = 99e6;
         vm.expectRevert(Leash.BadSignature.selector);
-        leash.payBySig(it, sig);
+        leash.payBySig(it, sig, _noProof());
         it = _intent(3);
         it.payee = vendorB;
         vm.expectRevert(Leash.BadSignature.selector);
-        leash.payBySig(it, sig);
+        leash.payBySig(it, sig, _noProof());
     }
 
     function test_payBySig_otherMandateOrDeployment() public {
@@ -585,10 +594,10 @@ contract LeashSignatureTest is LeashBase {
         bytes memory sig = _signIntent(agentKey, it);
         it.mandateId = other;
         vm.expectRevert(Leash.BadSignature.selector);
-        leash.payBySig(it, sig);
+        leash.payBySig(it, sig, _noProof());
 
         // a second deployment has its own EIP-712 domain
-        Leash second = new Leash(ITUSD8(address(usd)));
+        Leash second = new Leash(ITUSD8(address(usd)), address(0));
         assertTrue(second.DOMAIN_SEPARATOR() != leash.DOMAIN_SEPARATOR());
     }
 
@@ -597,23 +606,23 @@ contract LeashSignatureTest is LeashBase {
         bytes memory sig = _signIntent(agentKey, it);
         vm.warp(it.deadline + 1);
         vm.expectRevert(Leash.IntentExpired.selector);
-        leash.payBySig(it, sig);
+        leash.payBySig(it, sig, _noProof());
     }
 
     function test_payBySig_blockedStillBurnsNonce() public {
         Leash.PayIntent memory it = _intent(6);
         it.payee = stranger;
         bytes memory sig = _signIntent(agentKey, it);
-        (Leash.Outcome o,) = leash.payBySig(it, sig);
+        (Leash.Outcome o,) = leash.payBySig(it, sig, _noProof());
         assertEq(uint8(o), uint8(Leash.Outcome.Blocked));
         vm.expectRevert(Leash.NonceUsed.selector);
-        leash.payBySig(it, sig);
+        leash.payBySig(it, sig, _noProof());
     }
 
     function test_payBySig_unknownMandate() public {
         Leash.PayIntent memory it = _intent(7);
         it.mandateId = 55;
         vm.expectRevert(Leash.UnknownMandate.selector);
-        leash.payBySig(it, hex"");
+        leash.payBySig(it, hex"", _noProof());
     }
 }

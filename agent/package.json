@@ -5,16 +5,20 @@
   "description": "Invoice paying agent that can only spend inside its on chain Leash mandate",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "abi": "node scripts/export-abi.ts",
     "agent": "node src/cli.ts",
     "owner": "node src/owner.ts",
     "test": "node --test test/*.test.ts",
     "e2e": "node --test test/e2e/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "vendor": "node src/vendor.ts"
   },
   "dependencies": {
+    "@noble/post-quantum": "0.7.1",
     "viem": "2.58.8"
   },
   "devDependencies": {

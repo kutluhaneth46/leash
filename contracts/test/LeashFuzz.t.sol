@@ -23,7 +23,7 @@ contract LeashFuzzTest is LeashBase {
             leash.revoke(id);
         }
         bytes32 inv = keccak256(abi.encode(amount, payeeSel, warpBy));
-        (Leash.Outcome po,) = leash.preview(id, payee, amount, inv);
+        (Leash.Outcome po,) = leash.preview(id, payee, amount, inv, bytes32(0));
         uint256 before = usd.balanceOf(payee);
         (Leash.Outcome o,) = _agentPay(id, payee, amount, inv);
         assertEq(uint8(o), uint8(po));
@@ -58,9 +58,10 @@ contract LeashFuzzTest is LeashBase {
     function testFuzz_signatureFromAnyOtherKeyFails(uint256 key) public {
         key = bound(key, 1, 115792089237316195423570985008687907852837564279074904382605163141518161494336);
         vm.assume(key != agentKey);
-        Leash.PayIntent memory it = Leash.PayIntent(id, vendorA, 1e6, bytes32("f"), 1, block.timestamp + 1);
+        Leash.PayIntent memory it =
+            Leash.PayIntent(id, vendorA, 1e6, bytes32("f"), bytes32(0), 1, block.timestamp + 1);
         bytes memory sig = _signIntent(key, it);
         vm.expectRevert(Leash.BadSignature.selector);
-        leash.payBySig(it, sig);
+        leash.payBySig(it, sig, _noProof());
     }
 }

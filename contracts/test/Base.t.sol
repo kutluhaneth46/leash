@@ -28,7 +28,7 @@ abstract contract LeashBase is Test {
         (owner, ownerKey) = makeAddrAndKey("owner");
         (agent, agentKey) = makeAddrAndKey("agent");
         usd = new TestUSD8();
-        leash = new Leash(ITUSD8(address(usd)));
+        leash = new Leash(ITUSD8(address(usd)), address(0));
         usd.mint(owner, 1_000e6);
         vm.startPrank(owner);
         usd.approve(address(leash), type(uint256).max);
@@ -45,7 +45,10 @@ abstract contract LeashBase is Test {
     function _mandate() internal returns (uint256 id) {
         vm.prank(owner);
         id = leash.createMandate(
-            agent, CAP, BUDGET, THRESHOLD, uint64(block.timestamp + 30 days), _payees(), bytes32("ops")
+            Leash.Terms(
+                agent, CAP, BUDGET, THRESHOLD, uint64(block.timestamp + 30 days), false, bytes32("ops")
+            ),
+            _payees()
         );
     }
 
@@ -60,6 +63,8 @@ abstract contract LeashBase is Test {
         vm.prank(agent);
         (o, pid) = leash.pay(id, payee, amount, inv);
     }
+
+    function _noProof() internal pure returns (Leash.PqProof memory p) {}
 
     function _signIntent(uint256 key, Leash.PayIntent memory intent) internal view returns (bytes memory) {
         bytes32 digest = leash.hashPayIntent(intent);

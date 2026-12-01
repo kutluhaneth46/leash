@@ -13,6 +13,8 @@ export type Decision = {
   pendingId?: string;
   txHash?: string;
   link?: string;
+  /** "anchored" when the vendor's ML-DSA-65 proof went on chain with the payment. */
+  pq?: string;
   at: string;
 };
 

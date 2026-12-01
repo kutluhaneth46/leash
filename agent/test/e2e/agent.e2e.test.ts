@@ -1,8 +1,10 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { getAddress, parseEventLogs, type Address, type Hex } from "viem";
+import { getAddress, parseEventLogs, zeroAddress, type Address, type Hex } from "viem";
+import { invoiceDigest, pqKeygen, pqKeyHash, pqSign } from "../../src/pq.ts";
 import { privateKeyToAccount } from "viem/accounts";
 import { InvoiceAgent } from "../../src/agent.ts";
+import { invoiceIdFor as idOf } from "../../src/invoice.ts";
 import { LeashClient } from "../../src/leash.ts";
 import { leashAbi } from "../../src/leash-abi.ts";
 import { readKeyFile } from "../../src/config.ts";
@@ -21,7 +23,7 @@ const usdAbi = artifact("TestUSD8.sol/TestUSD8.json").abi;
 const u = (n: number) => BigInt(Math.round(n * 1e6));
 
 const usd = await deploy(h, OWNER, "TestUSD8.sol/TestUSD8.json");
-const leash = await deploy(h, OWNER, "Leash.sol/Leash.json", [usd]);
+const leash = await deploy(h, OWNER, "Leash.sol/Leash.json", [usd, zeroAddress]);
 await send(h, OWNER, usd, usdAbi, "mint", [owner, u(1000)]);
 await send(h, OWNER, usd, usdAbi, "approve", [leash, u(1000)]);
 await send(h, OWNER, leash, leashAbi, "deposit", [u(500)]);
@@ -30,10 +32,19 @@ async function balance(a: Address): Promise<bigint> {
   return (await h.pub.readContract({ address: usd, abi: usdAbi, functionName: "balanceOf", args: [a] })) as bigint;
 }
 
-async function newMandate(agent: Address, payees: Address[]): Promise<bigint> {
+async function newMandate(agent: Address, payees: Address[], requirePqInvoice = false): Promise<bigint> {
   const now = (await h.pub.getBlock()).timestamp;
   const r = await send(h, OWNER, leash, leashAbi, "createMandate", [
-    agent, u(100), u(150), u(50), now + 7n * 86400n, payees, "0x" + "00".repeat(32),
+    {
+      agent,
+      perTxCap: u(100),
+      dailyBudget: u(150),
+      approvalThreshold: u(50),
+      expiry: now + 7n * 86400n,
+      requirePqInvoice,
+      label: "0x" + "00".repeat(32),
+    },
+    payees,
   ]);
   const ev = parseEventLogs({ abi: leashAbi, logs: r.logs, eventName: "MandateCreated" })[0];
   return ev.args.mandateId;
@@ -165,4 +176,69 @@ test("key files must be private", async () => {
   const p = keyFile(h, "loose", freshKey());
   chmodSync(p, 0o644);
   assert.throws(() => readKeyFile(p), /chmod 600/);
+});
+
+test("post quantum invoices: signed bills pay with the proof anchored, forged or unsigned ones never do", async () => {
+  const vendorKey = freshKey();
+  const vendorC = privateKeyToAccount(vendorKey).address;
+  await wallet(h, OWNER).sendTransaction({ to: vendorC, value: 10n ** 17n });
+  const keys = pqKeygen(new Uint8Array(32).fill(9));
+  const other = pqKeygen(new Uint8Array(32).fill(10));
+  await send(h, vendorKey, leash, leashAbi, "registerPqKey", [keys.publicKey]);
+  assert.equal(await h.pub.readContract({ address: leash, abi: leashAbi, functionName: "pqKeyHash", args: [vendorC] }), pqKeyHash(keys.publicKey));
+
+  const agentKey = freshKey();
+  const agentAddr = privateKeyToAccount(agentKey).address;
+  const id = await newMandate(agentAddr, [vendorA, vendorC], true);
+  const client = new LeashClient({
+    chain: h.chain, rpcUrl: h.rpc, leash, pollingInterval: 100, agent: privateKeyToAccount(agentKey), relayer: privateKeyToAccount(RELAYER),
+  });
+
+  const signed = (number: string, amount: string, signAmount = amount, k = keys, billTo: Address = owner) => {
+    const body = inv(number, vendorC, amount, { billTo });
+    const digest = invoiceDigest({
+      chainId: h.chain.id, token: usd, billTo, payee: vendorC, amount: u(Number(signAmount)),
+      invoiceId: idOf(vendorC, number),
+    });
+    return { ...body, pq: { publicKey: k.publicKey, signature: pqSign(digest, k.secretKey) } };
+  };
+
+  // the off chain digest must be byte for byte the contract's
+  const sample = idOf(vendorC, "PQ-1");
+  assert.equal(
+    await client.invoiceDigest(owner, vendorC, u(12), sample),
+    invoiceDigest({ chainId: h.chain.id, token: usd, billTo: owner, payee: vendorC, amount: u(12), invoiceId: sample }),
+  );
+
+  const dir = inbox(h, "pq");
+  writeInvoice(dir, "1.json", signed("PQ-1", "12"));
+  writeInvoice(dir, "2.json", inv("PQ-2", vendorA, "5")); // no proof on a mandate that demands one
+  writeInvoice(dir, "3.json", signed("PQ-3", "40", "4")); // amount changed after signing
+  writeInvoice(dir, "4.json", signed("PQ-4", "6", "6", other)); // signed with a key nobody registered
+  writeInvoice(dir, "5.json", signed("PQ-5", "7", "7", keys, stranger)); // billed to someone else
+
+  const before = await balance(vendorC);
+  const logs: string[] = [];
+  const agent = new InvoiceAgent({ client, mandateId: id, inboxDir: dir, statePath: `${h.dir}/pq-state.json`, log: (l) => logs.push(l) });
+  const s = await agent.tick();
+  assert.equal(s.sent, 3, logs.join("\n")); // 1, 2 and 4 go on chain; 3 and 5 are stopped by the agent
+
+  const d = Object.fromEntries(Object.values(agent.state.decisions).map((x) => [x.number, x]));
+  assert.equal(d["PQ-1"].status, "paid");
+  assert.equal(d["PQ-1"].pq, "anchored");
+  assert.equal(d["PQ-2"].reason, "MissingPqProof");
+  assert.equal(d["PQ-3"].status, "blocked");
+  assert.match(d["PQ-3"].reason!, /does not verify/);
+  assert.equal(d["PQ-3"].txHash, undefined);
+  assert.equal(d["PQ-4"].reason, "PqKeyMismatch");
+  assert.match(d["PQ-5"].reason!, /not to the mandate owner/);
+  assert.equal(await balance(vendorC), before + u(12));
+
+  const r = await h.pub.getTransactionReceipt({ hash: d["PQ-1"].txHash as Hex });
+  const att = parseEventLogs({ abi: leashAbi, logs: r.logs, eventName: "InvoiceAttested" })[0];
+  assert.equal(att.args.keyHash, pqKeyHash(keys.publicKey));
+  assert.equal(att.args.verifiedOnChain, false);
+
+  // a second pass changes nothing
+  assert.equal((await agent.tick()).sent, 0);
 });
