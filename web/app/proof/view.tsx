@@ -1,5 +1,5 @@
 "use client";
-// Re-verifies an anchored post quantum invoice proof entirely in the browser: it pulls the payment
+// Verifies again an anchored post quantum invoice proof entirely in the browser: it pulls the payment
 // transaction from Aevum, recomputes the invoice digest, checks the key and signature hashes against the
 // InvoiceAttested event, and runs ML-DSA-65 verification locally.
 import { useEffect, useState } from "react";
@@ -86,7 +86,7 @@ export function ProofView() {
         <div className="eyebrow" style={{ color: "var(--pq)" }}>
           Proof check
         </div>
-        <h1 className="display">Don&apos;t trust us. Verify the invoice.</h1>
+        <h1 className="display">Don&apos;t take my word for it. Verify the invoice.</h1>
         <p>
           Paste any Leash payment that carried a post quantum proof. This page pulls the transaction from Aevum, rebuilds what
           the vendor signed and runs ML-DSA-65 verification right here, with no server in between.
